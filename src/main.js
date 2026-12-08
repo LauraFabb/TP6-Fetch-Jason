@@ -1,135 +1,79 @@
-import { getNode, getNodes, cloneTemplate, forEach, on } from './utils/dom.js';
+import { getNode, getNodes, cloneTemplate, on, delegateOn } from './utils/dom.js';
 import { loadJson, loadJsonUrls } from './utils/fetch.js';
+import { switchTheme, loadDefaultTheme } from './utils/theme.js';
 
-// ---------------------------------------------------------------------------
-// Constantes
-// ---------------------------------------------------------------------------
-
-// Miroir si swapi.dev est lent : 'https://chabloz.eu/sw/films'
-const MOVIES_URL = 'https://swapi.dev/api/films/';
-const THEME_KEY = 'theme';
-
-// "Carnet" : identifiant du film (episode_id) -> URLs de ses planètes
-const planetsByMovie = {};
-
-// ---------------------------------------------------------------------------
-// Loader (retour visuel)
-// ---------------------------------------------------------------------------
-
-// Nombre de chargements en cours. Il vaut 1 au départ car le loader
-// est déjà visible à l'ouverture de la page (chargement initial des films).
-let loadingCount = 1;
-
-function showLoader() {
-  loadingCount++;
-  getNode('#fetch-loader').hidden = false;
-}
+const planetsUrl = {};
 
 function hideLoader() {
-  loadingCount--;
-  // On ne masque le loader que si TOUS les chargements sont terminés
-  if (loadingCount === 0) {
-    getNode('#fetch-loader').hidden = true;
+  const loader = getNode('#fetch-loader');
+  loader.hidden = true;
+}
+
+function showLoader() {
+  const loader = getNode('#fetch-loader');
+  loader.hidden = false;
+}
+
+function compareMovie(m1, m2) {
+  return m1.episode_id - m2.episode_id;
+}
+
+function comparePlanets(p1, p2) {
+  return p1.name.localeCompare(p2.name);
+}
+
+function makeDomMovies(movies) {
+  const moviesSorted = movies.toSorted(compareMovie);
+  const moviesDom = [];
+  for (const movie of moviesSorted) {
+    const tmpl = cloneTemplate('#movie-template');
+    getNode('.movie-episode', tmpl).textContent = movie.episode_id;
+    getNode('.movie-name', tmpl).textContent = movie.title;
+    getNode('.movie-episode', tmpl).textContent = movie.episode_id;
+    tmpl.dataset.movieId = movie.episode_id;
+    planetsUrl[movie.episode_id] = movie.planets;
+    moviesDom.push(tmpl);
   }
+  getNode('#movies').replaceChildren(...moviesDom);
 }
 
-// ---------------------------------------------------------------------------
-// Films
-// ---------------------------------------------------------------------------
-
-async function loadMovies() {
-  const data = await loadJson(MOVIES_URL);
-  const movies = data.results;
-  movies.sort((a, b) => a.episode_id - b.episode_id);
-  return movies;
-}
-
-function createMovieDom(movie) {
-  const movieDom = cloneTemplate('#movie-template');
-  getNode('.movie-name', movieDom).textContent = movie.title;
-  getNode('.movie-episode', movieDom).textContent = movie.episode_id;
-  movieDom.dataset.movieId = movie.episode_id;
-  return movieDom;
-}
-
-function displayMovies(movies) {
-  const moviesNode = getNode('#movies');
-  for (const movie of movies) {
-    planetsByMovie[movie.episode_id] = movie.planets;
-    moviesNode.append(createMovieDom(movie));
+function makeDomPlanets(planets, movieDom) {
+  const planetsSorted = planets.toSorted(comparePlanets);
+  const planetsDom = [];
+  for (const planet of planetsSorted) {
+    const tmpl = cloneTemplate('#planet-template');
+    getNode('.planet-name', tmpl).textContent = planet.name;
+    getNode('.planet-climate', tmpl).textContent = planet.climate;
+    getNode('.planet-diameter', tmpl).textContent = planet.diameter;
+    planetsDom.push(tmpl);
   }
+  getNode('.planets', movieDom).replaceChildren(...planetsDom);
 }
 
-// ---------------------------------------------------------------------------
-// Planètes
-// ---------------------------------------------------------------------------
-
-async function loadPlanets(movieId) {
-  const planets = await loadJsonUrls(planetsByMovie[movieId]);
-  planets.sort((a, b) => a.name.localeCompare(b.name));
-  return planets;
+function togglePlanets(movieDom) {
+  const planetsDom = getNode('.planets', movieDom);
+  planetsDom.hidden = !planetsDom.hidden;
 }
 
-function createPlanetDom(planet) {
-  const planetDom = cloneTemplate('#planet-template');
-  getNode('.planet-name', planetDom).textContent = planet.name;
-  getNode('.planet-climate', planetDom).textContent = planet.climate;
-  getNode('.planet-diameter', planetDom).textContent = planet.diameter;
-  return planetDom;
-}
-
-async function onPlanetsClick(btn) {
-  const movieId = btn.closest('.movie').dataset.movieId;
-  const planetsList = getNode(`[data-movie-id="${movieId}"] .planets`);
-
-  // Planètes déjà chargées : on les cache / montre seulement (toggle)
-  if (planetsList.children.length > 0) {
-    planetsList.hidden = !planetsList.hidden;
-    return;
-  }
-
-  // Premier clic : on charge les planètes
-  btn.disabled = true;
-  showLoader();
-  try {
-    const planets = await loadPlanets(movieId);
-    for (const planet of planets) {
-      planetsList.append(createPlanetDom(planet));
-    }
-  } finally {
-    // Exécuté même en cas d'erreur réseau
-    hideLoader();
-    btn.disabled = false;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Thème
-// ---------------------------------------------------------------------------
-
-function applyTheme(theme) {
-  document.body.dataset.theme = theme;
-}
-
-function toggleTheme() {
-  const newTheme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(newTheme);
-  localStorage.setItem(THEME_KEY, newTheme);
-}
-
-function initTheme() {
-  const savedTheme = localStorage.getItem(THEME_KEY);
-  if (savedTheme) applyTheme(savedTheme);
-  on('#theme-toggle', 'click', toggleTheme);
-}
-
-// ---------------------------------------------------------------------------
-// Démarrage
-// ---------------------------------------------------------------------------
-
-initTheme();
-
-const movies = await loadMovies();
-displayMovies(movies);
+const movies = await loadJson('https://swapi.dev/api/films/');
 hideLoader();
-on('.btn-planets', 'click', onPlanetsClick);
+makeDomMovies(movies.results);
+
+delegateOn('#movies', '.btn-planets', 'click', async (btn) => {
+  btn.classList.toggle('selected');
+  const movieDom = btn.closest('.movie');
+  // If planets already exist, toggle them.
+  if (getNodes('.planet', movieDom).length > 0) {
+    return togglePlanets(movieDom);
+  }
+
+  const episodeId = movieDom.dataset.movieId;
+  const urls = planetsUrl[episodeId];
+  showLoader();
+  const planets = await loadJsonUrls(urls);
+  hideLoader();
+  makeDomPlanets(planets, movieDom);
+});
+
+on('#theme-toggle', 'click', switchTheme);
+loadDefaultTheme();
